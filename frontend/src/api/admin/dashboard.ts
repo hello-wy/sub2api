@@ -131,6 +131,7 @@ export interface GroupStatsResponse {
 
 export interface DashboardSnapshotV2Params extends TrendParams {
   include_stats?: boolean
+  include_consumption_revenue?: boolean
   include_trend?: boolean
   include_model_stats?: boolean
   include_group_stats?: boolean
@@ -205,6 +206,13 @@ export async function getSnapshotV2(params?: DashboardSnapshotV2Params): Promise
   const { data } = await apiClient.get<DashboardSnapshotV2Response>('/admin/dashboard/snapshot-v2', {
     params
   })
+  return data
+}
+
+export async function getTodayConsumptionRevenue(): Promise<NonNullable<DashboardStats['today_consumption_revenue']>> {
+  const { data } = await apiClient.get<NonNullable<DashboardStats['today_consumption_revenue']>>(
+    '/admin/dashboard/consumption-revenue'
+  )
   return data
 }
 
@@ -339,6 +347,7 @@ export const dashboardAPI = {
   getModelStats,
   getGroupStats,
   getSnapshotV2,
+  getTodayConsumptionRevenue,
   getApiKeyUsageTrend,
   getUserUsageTrend,
   getUserSpendingRanking,

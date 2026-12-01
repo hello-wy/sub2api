@@ -5,8 +5,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { DashboardStats, ModelStat, TrendDataPoint, UserSpendingRankingItem, UserUsageTrendPoint } from '@/types'
 import DashboardView from '../DashboardView.vue'
 
-const { getSnapshotV2, getUsageTrend, getUserSpendingRanking, getPaymentDashboard, push } = vi.hoisted(() => ({
+const { getSnapshotV2, getTodayConsumptionRevenue, getUsageTrend, getUserSpendingRanking, getPaymentDashboard, push } = vi.hoisted(() => ({
   getSnapshotV2: vi.fn(),
+  getTodayConsumptionRevenue: vi.fn(),
   getUsageTrend: vi.fn(),
   getUserSpendingRanking: vi.fn(),
   getPaymentDashboard: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     dashboard: {
       getSnapshotV2,
+      getTodayConsumptionRevenue,
       getUsageTrend,
       getUserSpendingRanking
     }
@@ -104,6 +106,7 @@ describe('admin DashboardView', () => {
     setActivePinia(createPinia())
 
     getSnapshotV2.mockReset()
+    getTodayConsumptionRevenue.mockReset()
     getUsageTrend.mockReset()
     getUserSpendingRanking.mockReset()
     getPaymentDashboard.mockReset()
@@ -114,6 +117,7 @@ describe('admin DashboardView', () => {
       trend: [],
       models: []
     })
+    getTodayConsumptionRevenue.mockResolvedValue({ balance_cny: '0', subscription_cny: '0', total_cny: '0', unpriced_credits: '0' })
     getUsageTrend.mockResolvedValue({
       trend: [],
       start_date: '',
@@ -219,11 +223,12 @@ describe('admin DashboardView', () => {
     ]
 
     getSnapshotV2.mockResolvedValueOnce({
-      stats: createDashboardStats({ total_requests: 900000, total_input_tokens: 9200000, total_output_tokens: 1540000, total_tokens: 10740000, total_actual_cost: 624.82, total_cost: 756.75, today_requests: 128420, today_input_tokens: 2300000, today_output_tokens: 540000, today_tokens: 2840000, today_actual_cost: 124.82, today_account_cost: 86.4, today_cost: 156.75, today_consumption_revenue: { balance_cny: '50', subscription_cny: '7.5', total_cny: '57.5', unpriced_credits: '0' } }),
+      stats: createDashboardStats({ total_requests: 900000, total_input_tokens: 9200000, total_output_tokens: 1540000, total_tokens: 10740000, total_actual_cost: 624.82, total_cost: 756.75, today_requests: 128420, today_input_tokens: 2300000, today_output_tokens: 540000, today_tokens: 2840000, today_actual_cost: 124.82, today_account_cost: 86.4, today_cost: 156.75 }),
       trend,
       models,
       users_trend: usersTrend
     })
+    getTodayConsumptionRevenue.mockResolvedValueOnce({ balance_cny: '50', subscription_cny: '7.5', total_cny: '57.5', unpriced_credits: '0' })
     getUsageTrend.mockResolvedValueOnce({
       trend,
       start_date: '2026-06-16',
@@ -261,26 +266,38 @@ describe('admin DashboardView', () => {
     }))
   })
 
-  it('折算缺少依据时标注部分，加载失败时保留未知值', async () => {
+  it('折算单独加载，失败后保留当天上次金额并可重试', async () => {
     getSnapshotV2.mockResolvedValueOnce({
-      stats: createDashboardStats({ today_actual_cost: 100, today_consumption_revenue: { balance_cny: '20', subscription_cny: '7.5', total_cny: '27.5', unpriced_credits: '3' } }),
+      stats: createDashboardStats({ today_actual_cost: 100 }),
       trend: [], models: []
     })
+    const partial = { balance_cny: '20', subscription_cny: '7.5', total_cny: '27.5', unpriced_credits: '3' }
+    let resolveRevenue!: (value: typeof partial) => void
+    getTodayConsumptionRevenue.mockReturnValueOnce(new Promise(resolve => { resolveRevenue = resolve }))
     const wrapper = mountDashboard()
+    await flushPromises()
+    expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ include_consumption_revenue: false }))
+    expect(wrapper.text()).toContain('扣费 $100.00')
+    expect(wrapper.get('.cost-breakdown__actual').text()).toBe('消费折合 计算中…')
+    resolveRevenue(partial)
     await flushPromises()
     const amount = wrapper.get('.cost-breakdown__actual')
     expect(amount.text()).toBe('消费折合 ¥27.50（部分）')
     expect(amount.attributes('title')).toContain('套餐 ¥7.50')
     expect(amount.attributes('title')).toContain('$3.00')
+    getTodayConsumptionRevenue.mockRejectedValueOnce(new Error('timeout'))
     await wrapper.get('.refresh-button').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.cost-breakdown__actual').text()).toBe('消费折合 —')
+    expect(wrapper.get('.cost-breakdown__actual').text()).toBe('消费折合 ¥27.50（部分）（上次结果）')
+    await wrapper.get('.refresh-button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.cost-breakdown__actual').text()).toBe('消费折合 ¥0.00')
     wrapper.unmount()
   })
 
   it('有完整折算依据但零消费时明确显示人民币零元', async () => {
     getSnapshotV2.mockResolvedValueOnce({
-      stats: createDashboardStats({ today_consumption_revenue: { balance_cny: '0', subscription_cny: '0', total_cny: '0', unpriced_credits: '0' } }),
+      stats: createDashboardStats(),
       trend: [], models: []
     })
     const wrapper = mountDashboard()
