@@ -48,8 +48,9 @@ const (
 
 	// 活跃索引用来替代后台任务全量 SCAN 槽位键。
 	// member 是账号/用户 ID，score 是“预计仍需关注到”的 Redis Unix 秒时间戳。
-	accountActiveIndexKey = "concurrency:account:active_index" // ZSET member=accountID, score=expireAtUnixSeconds
-	userActiveIndexKey    = "concurrency:user:active_index"    // ZSET member=userID, score=expireAtUnixSeconds
+	accountActiveIndexKey  = "concurrency:account:active_index" // ZSET member=accountID, score=expireAtUnixSeconds
+	userActiveIndexKey     = "concurrency:user:active_index"    // ZSET member=userID, score=expireAtUnixSeconds
+	groupedAccountIndexKey = "concurrency:grouped_accounts"     // ZSET member=accountID, score=latest possible slot expiry
 
 	// 后台清理只按批处理索引候选，避免单次任务占用 Redis 太久。
 	activeIndexCleanupBatchSize  = 1000
@@ -60,15 +61,29 @@ const (
 	legacyWaitSweepMarkerKey = "concurrency:startup:legacy_wait_sweep:v1"
 )
 
+// Regular slots and Live leases share this index. Refreshing a short Live lease
+// must not overwrite the later expiry of a regular slot on the same account.
+const rememberGroupedAccountLua = `
+	local function rememberGroupedAccount(indexKey, accountID, expiresAt)
+		if not indexKey then return end
+		local previous = redis.call('ZSCORE', indexKey, accountID)
+		if not previous or tonumber(previous) < expiresAt then
+			redis.call('ZADD', indexKey, expiresAt, accountID)
+		end
+	end
+`
+
 var (
 	// acquireScript 使用有序集合计数并在未达上限时添加槽位
 	// 使用 Redis TIME 命令获取服务器时间，避免多实例时钟不同步问题
 	// KEYS[1] = 普通槽位键，KEYS[2] = 对应 Live 槽位键
+	// KEYS[3] = 分组并发查询索引（仅已识别分组的账号槽位）
 	// ARGV[1] = maxConcurrency
 	// ARGV[2] = TTL（秒）
 	// ARGV[3] = requestID
+	// ARGV[4] = accountID（可选）
 	// 返回 {是否成功, Redis 当前秒}，Go 侧复用同一时间源写活跃索引，省去额外 TIME 往返。
-	acquireScript = redis.NewScript(`
+	acquireScript = redis.NewScript(rememberGroupedAccountLua + `
 		-- Redis 3.2-4.x compat: opt into effects replication so redis.call('TIME')
 		-- replicates correctly. No-op on Redis 5.0+ (effects replication is default).
 		redis.replicate_commands()
@@ -92,6 +107,7 @@ var (
 		if exists ~= false then
 			redis.call('ZADD', key, now, requestID)
 			redis.call('EXPIRE', key, ttl)
+			rememberGroupedAccount(KEYS[3], ARGV[4], now + ttl)
 			return {1, now}
 		end
 
@@ -100,6 +116,7 @@ var (
 		if count < maxConcurrency then
 			redis.call('ZADD', key, now, requestID)
 			redis.call('EXPIRE', key, ttl)
+			rememberGroupedAccount(KEYS[3], ARGV[4], now + ttl)
 			return {1, now}
 		end
 
@@ -128,7 +145,7 @@ var (
 		return redis.call('ZCARD', key) + redis.call('ZCARD', liveKey)
 	`)
 
-	acquireLiveLeaseScript = redis.NewScript(`
+	acquireLiveLeaseScript = redis.NewScript(rememberGroupedAccountLua + `
 		redis.replicate_commands()
 		local accountRegular = KEYS[1]
 		local accountLive = KEYS[2]
@@ -160,23 +177,27 @@ var (
 		redis.call('EXPIRE', accountLive, ttl)
 		redis.call('EXPIRE', userLive, ttl)
 		redis.call('EXPIRE', apiLive, ttl)
+		rememberGroupedAccount(KEYS[6], ARGV[6], now + ttl)
 		return 1
 	`)
 
-	refreshLiveLeaseScript = redis.NewScript(`
+	refreshLiveLeaseScript = redis.NewScript(rememberGroupedAccountLua + `
 		redis.replicate_commands()
 		local ttl = tonumber(ARGV[1])
 		local leaseID = ARGV[2]
 		local now = tonumber(redis.call('TIME')[1])
 		local expireBefore = now - ttl
-		for _, key in ipairs(KEYS) do
+		for i = 1, 3 do
+			local key = KEYS[i]
 			redis.call('ZREMRANGEBYSCORE', key, '-inf', expireBefore)
 			if redis.call('ZSCORE', key, leaseID) == false then return 0 end
 		end
-		for _, key in ipairs(KEYS) do
+		for i = 1, 3 do
+			local key = KEYS[i]
 			redis.call('ZADD', key, now, leaseID)
 			redis.call('EXPIRE', key, ttl)
 		end
+		rememberGroupedAccount(KEYS[4], ARGV[3], now + ttl)
 		return 1
 	`)
 
@@ -630,8 +651,12 @@ func runScriptInt64Pair(ctx context.Context, rdb *redis.Client, script *redis.Sc
 
 func (c *concurrencyCache) AcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int, requestID string) (bool, error) {
 	key := accountSlotKey(accountID)
+	keys := []string{key, liveAccountSlotKey(accountID)}
+	if service.AccountSlotGroupID(requestID) > 0 {
+		keys = append(keys, groupedAccountIndexKey)
+	}
 	// 时间戳在 Lua 脚本内使用 Redis TIME 命令获取，确保多实例时钟一致
-	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, []string{key, liveAccountSlotKey(accountID)}, maxConcurrency, c.slotTTLSeconds, requestID)
+	result, now, err := runScriptInt64Pair(ctx, c.rdb, acquireScript, keys, maxConcurrency, c.slotTTLSeconds, requestID, accountID)
 	if err != nil {
 		return false, err
 	}
@@ -809,13 +834,17 @@ func (c *concurrencyCache) AcquireLiveLease(
 	if replacingRegularSlots {
 		replacing = 1
 	}
-	result, err := acquireLiveLeaseScript.Run(ctx, c.rdb, []string{
+	keys := []string{
 		accountSlotKey(accountID),
 		liveAccountSlotKey(accountID),
 		userSlotKey(userID),
 		liveUserSlotKey(userID),
 		liveAPIKeySlotKey(apiKeyID),
-	}, accountMax, userMax, liveLeaseTTLSeconds, leaseID, replacing).Int()
+	}
+	if service.AccountSlotGroupID(leaseID) > 0 {
+		keys = append(keys, groupedAccountIndexKey)
+	}
+	result, err := acquireLiveLeaseScript.Run(ctx, c.rdb, keys, accountMax, userMax, liveLeaseTTLSeconds, leaseID, replacing, accountID).Int()
 	return result == 1, err
 }
 
@@ -823,11 +852,15 @@ func (c *concurrencyCache) RefreshLiveLease(ctx context.Context, accountID, user
 	if c == nil || c.rdb == nil || leaseID == "" {
 		return false, nil
 	}
-	result, err := refreshLiveLeaseScript.Run(ctx, c.rdb, []string{
+	keys := []string{
 		liveAccountSlotKey(accountID),
 		liveUserSlotKey(userID),
 		liveAPIKeySlotKey(apiKeyID),
-	}, liveLeaseTTLSeconds, leaseID).Int()
+	}
+	if service.AccountSlotGroupID(leaseID) > 0 {
+		keys = append(keys, groupedAccountIndexKey)
+	}
+	result, err := refreshLiveLeaseScript.Run(ctx, c.rdb, keys, liveLeaseTTLSeconds, leaseID, accountID).Int()
 	return result == 1, err
 }
 
@@ -1092,7 +1125,17 @@ func (c *concurrencyCache) CleanupExpiredAccountSlotKeys(ctx context.Context) er
 	if err := c.reconcileExpiredIndexCandidates(ctx, accountSlotIndex); err != nil {
 		return err
 	}
-	return c.reconcileExpiredIndexCandidates(ctx, userSlotIndex)
+	if err := c.reconcileExpiredIndexCandidates(ctx, userSlotIndex); err != nil {
+		return err
+	}
+	now, err := c.redisUnixSeconds(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.rdb.ZRemRangeByScore(ctx, groupedAccountIndexKey, "-inf", strconv.FormatInt(now, 10)).Err(); err != nil {
+		return fmt.Errorf("clean grouped concurrency accounts: %w", err)
+	}
+	return nil
 }
 
 // reconcileExpiredIndexCandidates 处理单个活跃索引中 score 已到期的候选：
