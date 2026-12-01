@@ -22,24 +22,28 @@ func (c *concurrencyCache) GetGroupConcurrencyBatch(ctx context.Context, groupID
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := c.rdb.ZRangeByScore(ctx, groupedAccountIndexKey, &redis.ZRangeBy{
-		Min: "(" + strconv.FormatInt(now, 10),
-		Max: "+inf",
+	accounts, err := c.rdb.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:     groupedAccountIndexKey,
+		Start:   "(" + strconv.FormatInt(now, 10),
+		Stop:    "+inf",
+		ByScore: true,
 	}).Result()
 	if err != nil {
 		return nil, fmt.Errorf("read grouped concurrency accounts: %w", err)
 	}
 
-	regular := redis.ZRangeBy{Min: "(" + strconv.FormatInt(now-int64(c.slotTTLSeconds), 10), Max: "+inf"}
-	live := redis.ZRangeBy{Min: "(" + strconv.FormatInt(now-liveLeaseTTLSeconds, 10), Max: "+inf"}
+	regular := redis.ZRangeArgs{Start: "(" + strconv.FormatInt(now-int64(c.slotTTLSeconds), 10), Stop: "+inf", ByScore: true}
+	live := redis.ZRangeArgs{Start: "(" + strconv.FormatInt(now-liveLeaseTTLSeconds, 10), Stop: "+inf", ByScore: true}
 	for start := 0; start < len(accounts); start += activeIndexPipelineChunkSize {
 		batch := accounts[start:min(start+activeIndexPipelineChunkSize, len(accounts))]
 		pipe := c.rdb.Pipeline()
 		slots := make([]*redis.StringSliceCmd, 0, len(batch)*2)
 		for _, id := range batch {
+			regular.Key = accountSlotKeyPrefix + id
+			live.Key = liveAccountSlotKeyPrefix + id
 			slots = append(slots,
-				pipe.ZRangeByScore(ctx, accountSlotKeyPrefix+id, &regular),
-				pipe.ZRangeByScore(ctx, liveAccountSlotKeyPrefix+id, &live),
+				pipe.ZRangeArgs(ctx, regular),
+				pipe.ZRangeArgs(ctx, live),
 			)
 		}
 		if _, err := pipe.Exec(ctx); err != nil {

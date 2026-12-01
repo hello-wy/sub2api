@@ -20,7 +20,8 @@ func TestGroupedConcurrencyCountsEachSlotOnlyInItsRequestGroup(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	cache := NewConcurrencyCache(client, 2, 120)
 	concurrency := service.NewConcurrencyService(cache)
-	live := cache.(service.LiveConcurrencyCache)
+	live, ok := cache.(service.LiveConcurrencyCache)
+	require.True(t, ok)
 	ctx := context.Background()
 
 	const sharedAccount int64 = 10
