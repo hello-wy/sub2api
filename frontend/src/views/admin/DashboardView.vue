@@ -30,7 +30,7 @@
             <span>今日 Token 消耗</span>
             <strong>{{ formatTokens(stats.today_tokens) }}</strong>
             <small class="cost-breakdown" aria-label="今日消费折合人民币及美元计价费用">
-              <span class="cost-breakdown__actual" :title="consumptionRevenueHint">消费折合 {{ stats.today_consumption_revenue ? `¥${formatCost(Number(stats.today_consumption_revenue.total_cny))}` : '—' }}{{ Number(stats.today_consumption_revenue?.unpriced_credits) > 0 ? '（部分）' : '' }}</span>
+              <span class="cost-breakdown__actual" :title="consumptionRevenueHint">消费折合 {{ consumptionRevenueLabel }}</span>
               <span class="cost-breakdown__credits" title="当日从用户余额或套餐中实际扣除的美元计价额度">扣费 ${{ formatCost(stats.today_actual_cost) }}</span>
               <span class="cost-breakdown__account">成本 ${{ formatCost(stats.today_account_cost) }}</span>
               <span class="cost-breakdown__standard">标准 ${{ formatCost(stats.today_cost) }}</span>
@@ -167,6 +167,10 @@ const authStore = useAuthStore()
 const stats = ref<DashboardStats | null>(null)
 const loading = ref(false)
 const chartsLoading = ref(false)
+const consumptionRevenue = ref<DashboardStats['today_consumption_revenue']>(null)
+const consumptionRevenueLoading = ref(false)
+const consumptionRevenueFailed = ref(false)
+let consumptionRevenueDate = ''
 const dailyTrendLoading = ref(false)
 const rankingLoading = ref(false)
 const paymentStatsLoading = ref(false)
@@ -199,9 +203,15 @@ const modelPercent = (tokens: number) => totalModelTokens.value > 0 ? `${Math.ro
 const formatNumber = (value: number) => Number(value || 0).toLocaleString()
 const formatTokens = (value: number) => value >= 1_000_000_000 ? `${(value / 1_000_000_000).toFixed(2)}B` : value >= 1_000_000 ? `${(value / 1_000_000).toFixed(2)}M` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}K` : formatNumber(value)
 const formatCost = (value: number) => Number(value || 0).toFixed(2)
+const consumptionRevenueLabel = computed(() => {
+  const revenue = consumptionRevenue.value
+  if (!revenue) return consumptionRevenueLoading.value ? '计算中…' : '暂不可用'
+  const partial = Number(revenue.unpriced_credits) > 0 ? '（部分）' : ''
+  return `¥${formatCost(Number(revenue.total_cny))}${partial}${consumptionRevenueFailed.value ? '（上次结果）' : ''}`
+})
 const consumptionRevenueHint = computed(() => {
-  const revenue = stats.value?.today_consumption_revenue
-  if (!revenue) return '人民币折算暂不可用，请稍后刷新。'
+  const revenue = consumptionRevenue.value
+  if (!revenue) return consumptionRevenueLoading.value ? '正在计算人民币折合金额。' : '人民币折算暂不可用，请稍后刷新。'
   const pending = Number(revenue.unpriced_credits) > 0 ? `；另有 $${formatCost(Number(revenue.unpriced_credits))} 缺少订单或整期额度依据，未计入` : ''
   return `消费等效价值估算：余额 ¥${formatCost(Number(revenue.balance_cny))}，套餐 ¥${formatCost(Number(revenue.subscription_cny))}。余额按用户历史充值实付/到账额度加权均价；套餐按实付/整期额度折算并封顶。独立赠送余额未逐笔区分；套餐额度采用当前分组配置。与今日收款不等同${pending}。`
 })
@@ -243,7 +253,7 @@ const loadSnapshot = async () => {
   chartsLoading.value = true
   if (!stats.value) loading.value = true
   try {
-    const response = await adminAPI.dashboard.getSnapshotV2({ start_date: startDate.value, end_date: endDate.value, granularity: granularity.value, include_stats: true, include_trend: true, include_model_stats: true, include_group_stats: false, include_users_trend: true, users_trend_limit: 10 })
+    const response = await adminAPI.dashboard.getSnapshotV2({ start_date: startDate.value, end_date: endDate.value, granularity: granularity.value, include_stats: true, include_consumption_revenue: false, include_trend: true, include_model_stats: true, include_group_stats: false, include_users_trend: true, users_trend_limit: 10 })
     stats.value = response.stats || null
     trendData.value = response.trend || []
     modelStats.value = response.models || []
@@ -257,6 +267,25 @@ const loadSnapshot = async () => {
   } finally {
     loading.value = false
     chartsLoading.value = false
+  }
+}
+const loadConsumptionRevenue = async () => {
+  const date = endDate.value
+  if (date === consumptionRevenueDate && consumptionRevenueLoading.value) return
+  if (date !== consumptionRevenueDate) consumptionRevenue.value = null
+  consumptionRevenueDate = date
+  consumptionRevenueLoading.value = true
+  try {
+    const result = await adminAPI.dashboard.getTodayConsumptionRevenue()
+    if (date !== consumptionRevenueDate) return
+    consumptionRevenue.value = result
+    consumptionRevenueFailed.value = false
+  } catch (error) {
+    if (date !== consumptionRevenueDate) return
+    consumptionRevenueFailed.value = true
+    console.error('Failed to load today consumption revenue:', error)
+  } finally {
+    if (date === consumptionRevenueDate) consumptionRevenueLoading.value = false
   }
 }
 const loadRanking = async () => {
@@ -299,7 +328,14 @@ const loadPaymentStats = async () => {
     paymentStatsLoading.value = false
   }
 }
-const loadDashboard = () => { updateDateRange(); void loadSnapshot(); void loadRanking(); void loadDailyTrend(); void loadPaymentStats() }
+const loadDashboard = () => {
+  updateDateRange()
+  void loadSnapshot()
+  void loadConsumptionRevenue()
+  void loadRanking()
+  void loadDailyTrend()
+  void loadPaymentStats()
+}
 const applyTimeRange = () => loadDashboard()
 
 onMounted(loadDashboard)

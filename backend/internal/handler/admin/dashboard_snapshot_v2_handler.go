@@ -65,6 +65,7 @@ type dashboardSnapshotV2CacheKey struct {
 	BillingType           *int8  `json:"billing_type"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
 	IncludeStats          bool   `json:"include_stats"`
+	IncludeConsumption    bool   `json:"include_consumption_revenue"`
 	IncludeTrend          bool   `json:"include_trend"`
 	IncludeModels         bool   `json:"include_models"`
 	IncludeGroups         bool   `json:"include_groups"`
@@ -80,6 +81,7 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 	}
 
 	includeStats := parseBoolQueryWithDefault(c.Query("include_stats"), true)
+	includeConsumption := includeStats && parseBoolQueryWithDefault(c.Query("include_consumption_revenue"), true)
 	includeTrend := parseBoolQueryWithDefault(c.Query("include_trend"), true)
 	includeModels := parseBoolQueryWithDefault(c.Query("include_model_stats"), true)
 	includeGroups := parseBoolQueryWithDefault(c.Query("include_group_stats"), false)
@@ -112,6 +114,7 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 		BillingType:           filters.BillingType,
 		UpstreamModelMismatch: filters.UpstreamModelMismatch,
 		IncludeStats:          includeStats,
+		IncludeConsumption:    includeConsumption,
 		IncludeTrend:          includeTrend,
 		IncludeModels:         includeModels,
 		IncludeGroups:         includeGroups,
@@ -128,6 +131,7 @@ func (h *DashboardHandler) GetSnapshotV2(c *gin.Context) {
 			granularity,
 			filters,
 			includeStats,
+			includeConsumption,
 			includeTrend,
 			includeModels,
 			includeGroups,
@@ -156,7 +160,7 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 	startTime, endTime time.Time,
 	granularity string,
 	filters *dashboardSnapshotV2Filters,
-	includeStats, includeTrend, includeModels, includeGroups, includeUsersTrend bool,
+	includeStats, includeConsumption, includeTrend, includeModels, includeGroups, includeUsersTrend bool,
 	usersTrendLimit int,
 ) (*dashboardSnapshotV2Response, error) {
 	resp := &dashboardSnapshotV2Response{
@@ -172,9 +176,11 @@ func (h *DashboardHandler) buildSnapshotV2Response(
 			return nil, errors.New("failed to get dashboard statistics")
 		}
 		resp.Stats = &dashboardSnapshotV2Stats{
-			DashboardStats:          *stats,
-			Uptime:                  int64(time.Since(h.startTime).Seconds()),
-			TodayConsumptionRevenue: h.todayConsumptionRevenue(ctx),
+			DashboardStats: *stats,
+			Uptime:         int64(time.Since(h.startTime).Seconds()),
+		}
+		if includeConsumption {
+			resp.Stats.TodayConsumptionRevenue = h.todayConsumptionRevenue(ctx)
 		}
 	}
 

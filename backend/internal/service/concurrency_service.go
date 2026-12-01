@@ -9,10 +9,12 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
@@ -59,6 +61,10 @@ type APIKeyConcurrencyCache interface {
 	TrackAPIKeySlot(ctx context.Context, apiKeyID int64, requestID string) error
 	ReleaseAPIKeySlot(ctx context.Context, apiKeyID int64, requestID string) error
 	GetAPIKeyConcurrencyBatch(ctx context.Context, apiKeyIDs []int64) (map[int64]int, error)
+}
+
+type GroupConcurrencyCache interface {
+	GetGroupConcurrencyBatch(ctx context.Context, groupIDs []int64) (map[int64]int, error)
 }
 
 // OpenAIWSIngressLeaseCache owns the short-lived distributed lease used to
@@ -209,6 +215,46 @@ func generateRequestID() string {
 	return requestIDPrefix + "-" + strconv.FormatUint(seq, 36)
 }
 
+type concurrencyGroupContextKey struct{}
+
+// WithConcurrencyGroupID preserves the authenticated group when routing changes
+// the group in the request context to select an upstream account.
+func WithConcurrencyGroupID(ctx context.Context, groupID int64) context.Context {
+	return context.WithValue(ctx, concurrencyGroupContextKey{}, groupID)
+}
+
+func concurrencyGroupID(ctx context.Context) int64 {
+	if id, ok := ctx.Value(concurrencyGroupContextKey{}).(int64); ok {
+		return id
+	}
+	if group, ok := ctx.Value(ctxkey.Group).(*Group); ok && group != nil {
+		return group.ID
+	}
+	return 0
+}
+
+func generateAccountSlotID(groupID int64) string {
+	id := generateRequestID()
+	if groupID > 0 {
+		return id + ":" + strconv.FormatInt(groupID, 10)
+	}
+	return id
+}
+
+// AccountSlotGroupID returns zero for an ungrouped slot or a slot written by an
+// older server. The process prefix stays at the start for startup cleanup.
+func AccountSlotGroupID(slotID string) int64 {
+	_, rawID, ok := strings.Cut(slotID, ":")
+	if !ok {
+		return 0
+	}
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
+}
+
 func (s *ConcurrencyService) CleanupStaleProcessSlots(ctx context.Context) error {
 	if s == nil || s.cache == nil {
 		return nil
@@ -349,7 +395,7 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 	}
 
 	// Generate unique request ID for this slot
-	requestID := generateRequestID()
+	requestID := generateAccountSlotID(concurrencyGroupID(ctx))
 
 	acquired, err := s.cache.AcquireAccountSlot(ctx, accountID, maxConcurrency, requestID)
 	if err != nil {
@@ -768,4 +814,17 @@ func (s *ConcurrencyService) GetAccountConcurrencyBatch(ctx context.Context, acc
 	defer cancel()
 
 	return s.cache.GetAccountConcurrencyBatch(redisCtx, accountIDs)
+}
+
+func (s *ConcurrencyService) GetGroupConcurrencyBatch(ctx context.Context, groupIDs []int64) (map[int64]int, error) {
+	if s == nil || len(groupIDs) == 0 {
+		return nil, nil
+	}
+	cache, ok := s.cache.(GroupConcurrencyCache)
+	if !ok {
+		return nil, nil
+	}
+	redisCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return cache.GetGroupConcurrencyBatch(redisCtx, groupIDs)
 }

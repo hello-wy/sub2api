@@ -67,15 +67,17 @@ const consumptionRevenueCTE = `WITH day_usage AS MATERIALIZED (
  AND o.user_id=u.user_id AND u.created_at>=o.fulfilled_at AND u.created_at<o.active_until
  WHERE u.subscription_id IS NOT NULL OR u.billing_type<>0
  GROUP BY u.user_id,u.subscription_id,o.order_id
+), used_orders AS MATERIALIZED (
+ SELECT DISTINCT subscription_id,order_id FROM subscription_usage WHERE order_id IS NOT NULL
 ), order_values AS MATERIALIZED (
- SELECT o.*,COALESCE(p.used,0) AS previous FROM subscription_orders o
+ SELECT o.*,COALESCE(p.used,0) AS previous FROM used_orders u
+ JOIN subscription_orders o ON o.subscription_id=u.subscription_id AND o.order_id=u.order_id
  LEFT JOIN LATERAL (
  SELECT SUM(actual_cost) AS used FROM usage_logs l
  WHERE l.user_id=o.user_id AND l.subscription_id=o.subscription_id
- AND l.created_at>=o.fulfilled_at AND l.created_at<LEAST($1,o.active_until) AND l.actual_cost>0
+ AND l.created_at>=o.fulfilled_at AND l.created_at<$1 AND l.actual_cost>0
  AND o.quota>0 AND o.amount IS NOT NULL
  ) p ON true
- WHERE o.active_until>$1 AND o.fulfilled_at<$2
 ), subscription_values AS (
  SELECT u.credits,u.requests,COALESCE(o.group_id,u.group_id) AS group_id,o.amount,o.quota,o.previous,
  CASE WHEN u.subscription_id IS NULL THEN 'missing_subscription'

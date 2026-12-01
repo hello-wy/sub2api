@@ -2,9 +2,10 @@ package service
 
 import (
 	"context"
+	"time"
+
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
-	"time"
 )
 
 // GroupCapacitySummary holds aggregated capacity for a single group.
@@ -71,11 +72,24 @@ func (s *GroupCapacityService) GetAllGroupCapacity(ctx context.Context) ([]Group
 		return nil, err
 	}
 
+	var results []GroupCapacitySummary
 	if lister, ok := s.accountRepo.(groupCapacityAccountLister); ok {
-		return s.getGroupCapacitiesBatch(ctx, groupIDs, lister)
+		results, err = s.getGroupCapacitiesBatch(ctx, groupIDs, lister)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		results = s.getGroupCapacitiesSequential(ctx, groupIDs)
 	}
 
-	return s.getGroupCapacitiesSequential(ctx, groupIDs), nil
+	concurrencyByGroup, err := s.concurrencyService.GetGroupConcurrencyBatch(ctx, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range results {
+		results[i].ConcurrencyUsed = concurrencyByGroup[results[i].GroupID]
+	}
+	return results, nil
 }
 
 func (s *GroupCapacityService) listActiveGroupIDs(ctx context.Context) ([]int64, error) {
@@ -143,8 +157,6 @@ func (s *GroupCapacityService) getGroupCapacitiesBatch(ctx context.Context, grou
 
 	refs := make([]groupCapacityAccountRef, 0, len(rows))
 	seenGroupAccount := make(map[groupCapacityAccountRef]struct{}, len(rows))
-	accountIDSet := make(map[int64]struct{}, len(rows))
-	accountIDs := make([]int64, 0, len(rows))
 	sessionTimeouts := make(map[int64]time.Duration)
 
 	for _, row := range rows {
@@ -159,11 +171,6 @@ func (s *GroupCapacityService) getGroupCapacitiesBatch(ctx context.Context, grou
 		}
 		seenGroupAccount[ref] = struct{}{}
 		refs = append(refs, ref)
-
-		if _, ok := accountIDSet[row.AccountID]; !ok {
-			accountIDSet[row.AccountID] = struct{}{}
-			accountIDs = append(accountIDs, row.AccountID)
-		}
 
 		acc := Account{
 			ID:                  row.AccountID,
@@ -190,15 +197,6 @@ func (s *GroupCapacityService) getGroupCapacitiesBatch(ctx context.Context, grou
 		}
 	}
 
-	if len(accountIDs) == 0 {
-		return results, nil
-	}
-
-	concurrencyMap := map[int64]int{}
-	if s.concurrencyService != nil {
-		concurrencyMap, _ = s.concurrencyService.GetAccountConcurrencyBatch(ctx, accountIDs)
-	}
-
 	sessionAccountIDs := accountIDsForGroupsWithLimit(refs, groupIndex, results, func(summary GroupCapacitySummary) bool {
 		return summary.SessionsMax > 0
 	})
@@ -217,7 +215,6 @@ func (s *GroupCapacityService) getGroupCapacitiesBatch(ctx context.Context, grou
 
 	for _, ref := range refs {
 		idx := groupIndex[ref.groupID]
-		results[idx].ConcurrencyUsed += concurrencyMap[ref.accountID]
 		if sessionsMap != nil && results[idx].SessionsMax > 0 {
 			results[idx].SessionsUsed += sessionsMap[ref.accountID]
 		}
@@ -279,8 +276,6 @@ func (s *GroupCapacityService) getGroupCapacity(ctx context.Context, groupID int
 	}
 
 	// Batch query runtime data from Redis
-	concurrencyMap, _ := s.concurrencyService.GetAccountConcurrencyBatch(ctx, accountIDs)
-
 	var sessionsMap map[int64]int
 	if sessionsMax > 0 && s.sessionLimitCache != nil {
 		sessionsMap, _ = s.sessionLimitCache.GetActiveSessionCountBatch(ctx, accountIDs, sessionTimeouts)
@@ -292,9 +287,8 @@ func (s *GroupCapacityService) getGroupCapacity(ctx context.Context, groupID int
 	}
 
 	// Aggregate
-	var concurrencyUsed, sessionsUsed, rpmUsed int
+	var sessionsUsed, rpmUsed int
 	for _, id := range accountIDs {
-		concurrencyUsed += concurrencyMap[id]
 		if sessionsMap != nil {
 			sessionsUsed += sessionsMap[id]
 		}
@@ -304,11 +298,10 @@ func (s *GroupCapacityService) getGroupCapacity(ctx context.Context, groupID int
 	}
 
 	return GroupCapacitySummary{
-		ConcurrencyUsed: concurrencyUsed,
-		ConcurrencyMax:  concurrencyMax,
-		SessionsUsed:    sessionsUsed,
-		SessionsMax:     sessionsMax,
-		RPMUsed:         rpmUsed,
-		RPMMax:          rpmMax,
+		ConcurrencyMax: concurrencyMax,
+		SessionsUsed:   sessionsUsed,
+		SessionsMax:    sessionsMax,
+		RPMUsed:        rpmUsed,
+		RPMMax:         rpmMax,
 	}, nil
 }

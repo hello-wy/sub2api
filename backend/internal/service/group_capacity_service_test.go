@@ -36,10 +36,10 @@ type groupCapacityConcurrencyCacheStub struct {
 	requested []int64
 }
 
-func (s *groupCapacityConcurrencyCacheStub) GetAccountConcurrencyBatch(_ context.Context, accountIDs []int64) (map[int64]int, error) {
-	s.requested = append([]int64(nil), accountIDs...)
-	out := make(map[int64]int, len(accountIDs))
-	for _, id := range accountIDs {
+func (s *groupCapacityConcurrencyCacheStub) GetGroupConcurrencyBatch(_ context.Context, groupIDs []int64) (map[int64]int, error) {
+	s.requested = append([]int64(nil), groupIDs...)
+	out := make(map[int64]int, len(groupIDs))
+	for _, id := range groupIDs {
 		out[id] = s.counts[id]
 	}
 	return out, nil
@@ -113,10 +113,11 @@ func TestGetAllGroupCapacityBatchAggregatesRuntimeAndLimits(t *testing.T) {
 					"base_rpm":                     13,
 				},
 			},
+			{GroupID: 30, AccountID: 2, Concurrency: 4},
 		},
 	}
-	groupRepo := &groupCapacityGroupRepoStub{groupIDs: []int64{10, 20}}
-	concurrencyCache := &groupCapacityConcurrencyCacheStub{counts: map[int64]int{1: 1, 2: 2}}
+	groupRepo := &groupCapacityGroupRepoStub{groupIDs: []int64{10, 20, 30}}
+	concurrencyCache := &groupCapacityConcurrencyCacheStub{counts: map[int64]int{10: 1, 20: 2}}
 	sessionCache := &groupCapacitySessionCacheStub{counts: map[int64]int{1: 2, 2: 1}}
 	rpmCache := &groupCapacityRPMCacheStub{counts: map[int64]int{1: 5, 2: 7}}
 	svc := NewGroupCapacityService(
@@ -131,8 +132,8 @@ func TestGetAllGroupCapacityBatchAggregatesRuntimeAndLimits(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, 1, groupRepo.listCalls)
-	require.Equal(t, []int64{10, 20}, accountRepo.requested)
-	require.Equal(t, []int64{1, 2}, concurrencyCache.requested)
+	require.Equal(t, []int64{10, 20, 30}, accountRepo.requested)
+	require.Equal(t, []int64{10, 20, 30}, concurrencyCache.requested)
 	require.ElementsMatch(t, []int64{1, 2}, sessionCache.requested)
 	require.ElementsMatch(t, []int64{1, 2}, rpmCache.requested)
 	require.Equal(t, 7*time.Minute, sessionCache.idleTimeouts[1])
@@ -150,13 +151,14 @@ func TestGetAllGroupCapacityBatchAggregatesRuntimeAndLimits(t *testing.T) {
 		},
 		{
 			GroupID:         20,
-			ConcurrencyUsed: 3,
+			ConcurrencyUsed: 2,
 			ConcurrencyMax:  6,
 			SessionsUsed:    3,
 			SessionsMax:     4,
 			RPMUsed:         12,
 			RPMMax:          24,
 		},
+		{GroupID: 30, ConcurrencyMax: 4},
 	}, results)
 }
 
@@ -167,13 +169,14 @@ func TestGetAllGroupCapacityBatchKeepsEmptyGroupRows(t *testing.T) {
 		},
 	}
 	groupRepo := &groupCapacityGroupRepoStub{groupIDs: []int64{10, 20}}
-	svc := NewGroupCapacityService(accountRepo, groupRepo, nil, nil, nil)
+	cache := &groupCapacityConcurrencyCacheStub{counts: map[int64]int{10: 1}}
+	svc := NewGroupCapacityService(accountRepo, groupRepo, NewConcurrencyService(cache), nil, nil)
 
 	results, err := svc.GetAllGroupCapacity(context.Background())
 	require.NoError(t, err)
 
 	require.Equal(t, []GroupCapacitySummary{
-		{GroupID: 10},
+		{GroupID: 10, ConcurrencyUsed: 1},
 		{GroupID: 20, ConcurrencyMax: 4},
 	}, results)
 }

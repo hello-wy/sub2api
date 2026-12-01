@@ -176,7 +176,7 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 		}
 
 		account := selection.Account
-		leaseID := generateRequestID()
+		leaseID := generateAccountSlotID(liveGroupID(identity.GroupID))
 		acquired, acquireErr := liveCache.AcquireLiveLease(
 			ctx,
 			account.ID,
