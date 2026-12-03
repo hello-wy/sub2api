@@ -35,7 +35,7 @@ func TestCompatibleImagesGeminiModels(t *testing.T) {
 			require.False(t, isOpenAIImageGenerationModel(model), "compatible image IDs must not enter native Responses normalization")
 		})
 	}
-	for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-imageless", "gemini-nano-bananax-2.1", "custom-gemini-nano-banana-2.1", "gemini-omni-flash-text", "custom-gemini-omni-flash", "unknown-image", "gpt-5.5"} {
+	for _, model := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-imageless", "gemini-nano-bananax-2.1", "custom-gemini-nano-banana-2.1", "gemini-omni-flash-text", "custom-gemini-omni-flash", "Nano-banana-Pro", "unknown-image", "gpt-5.5"} {
 		t.Run("reject_"+model, func(t *testing.T) {
 			body := []byte(fmt.Sprintf(`{"model":%q,"prompt":"draw"}`, model))
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -126,6 +126,43 @@ func TestCompatibleImagesForwardGemini(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCompatibleImagesPrivateModelMapping(t *testing.T) {
+	const public = "gemini-nano-banana-pro"
+	const private = "Nano-banana-Pro"
+	for _, tc := range []struct {
+		name, key, value string
+		allowed          bool
+	}{
+		{"exact", public, private, true},
+		{"wildcard", "gemini-*", private, false},
+		{"empty", public, "", false},
+		{"blank", public, "  ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"gemini-nano-banana-pro","prompt":"draw"}`)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, openAIImagesGenerationsEndpoint, bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":[{"b64_json":"aW1hZ2U="}]}`))}}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+			parsed, err := svc.ParseOpenAIImagesRequest(c, body)
+			require.NoError(t, err)
+			account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test", "model_mapping": map[string]any{tc.key: tc.value}}}
+			result, err := svc.ForwardImages(c.Request.Context(), c, account, body, parsed, "")
+			if !tc.allowed {
+				require.ErrorContains(t, err, "images endpoint requires an image model")
+				require.Empty(t, upstream.requests)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, public, result.Model)
+			require.Equal(t, private, result.UpstreamModel)
+			require.Equal(t, private, gjson.GetBytes(upstream.lastBody, "model").String())
+			require.Equal(t, 1, result.ImageCount)
+		})
 	}
 }
 
