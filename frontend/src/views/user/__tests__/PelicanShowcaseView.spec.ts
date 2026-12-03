@@ -1,3 +1,4 @@
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PelicanShowcaseView from '../PelicanShowcaseView.vue'
@@ -110,8 +111,8 @@ describe('PelicanShowcaseView', () => {
     const frame = cards[0].get('iframe')
     expect(frame.attributes('sandbox')).toBe('allow-scripts')
     expect(frame.attributes('referrerpolicy')).toBe('no-referrer')
-    expect(frame.attributes('srcdoc')).toContain('Content-Security-Policy')
-    expect(frame.attributes('srcdoc')).toContain('data-item="100"')
+    expect(cards[0].getComponent(PelicanPreviewFrame).props('html')).toContain('Content-Security-Policy')
+    expect(cards[0].getComponent(PelicanPreviewFrame).props('html')).toContain('data-item="100"')
     expect(cards[0].text()).toContain('gpt-6-astra')
     expect(cards[0].text()).toContain('"seconds":"42.3"')
     expect(cards[0].text()).toContain('pelicanShowcase.efforts.high')
@@ -183,7 +184,8 @@ describe('PelicanShowcaseView', () => {
     await card.get('button').trigger('click')
     const preview = wrapper.get('[data-testid="showcase-preview"] iframe').element as HTMLIFrameElement
     expect(preview.style.transform).toBe('')
-    expect(preview.srcdoc).toBe(thumbnail.srcdoc)
+    expect(wrapper.get('[data-testid="showcase-preview"]').getComponent(PelicanPreviewFrame).props('html'))
+      .toBe(card.getComponent(PelicanPreviewFrame).props('html'))
   })
 
   it('shows a readable state for output without HTML and for failed loads', async () => {
@@ -206,7 +208,7 @@ describe('PelicanShowcaseView', () => {
     await wrapper.get('button[aria-label="common.refresh"]').trigger('click')
     await flushPromises()
     expect(getShowcaseItem).toHaveBeenCalledTimes(3)
-    expect(wrapper.findAll('[data-testid="pelican-showcase-card"]')[1].get('iframe').attributes('srcdoc')).toContain('data-item="202"')
+    expect(wrapper.findAll('[data-testid="pelican-showcase-card"]')[1].getComponent(PelicanPreviewFrame).props('html')).toContain('data-item="202"')
   })
 
   it('previews a card, and only admins can take it down', async () => {
@@ -217,7 +219,7 @@ describe('PelicanShowcaseView', () => {
     await wrapper.get('[data-testid="showcase-group-2"] [data-testid="pelican-showcase-card"] button').trigger('click')
     await flushPromises()
     const dialog = wrapper.get('[data-testid="showcase-preview"]')
-    expect(dialog.get('iframe').attributes('srcdoc')).toContain('data-item="200"')
+    expect(dialog.getComponent(PelicanPreviewFrame).props('html')).toContain('data-item="200"')
     expect(dialog.get('iframe').attributes('sandbox')).toBe('allow-scripts')
     expect(wrapper.find('[data-testid="showcase-remove"]').exists()).toBe(false)
     wrapper.unmount()

@@ -1,3 +1,4 @@
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import Dashboard from '../PelicanRecordsDashboard.vue'
@@ -18,8 +19,8 @@ describe('Pelican record dashboard', () => {
     expect(wrapper.text()).toContain('34.0 s')
     expect(wrapper.text()).toContain('sourceManual')
     await wrapper.get('article button').trigger('click')
-    expect(wrapper.get('[data-testid="record-detail"] iframe').attributes('srcdoc')).toContain('MANUAL-ANIMATION')
-    expect(wrapper.get('[data-testid="record-detail"] iframe').attributes('srcdoc')).toContain('Content-Security-Policy')
+    expect(wrapper.get('[data-testid="record-detail"]').getComponent(PelicanPreviewFrame).props('html')).toContain('MANUAL-ANIMATION')
+    expect(wrapper.get('[data-testid="record-detail"]').getComponent(PelicanPreviewFrame).props('html')).toContain('Content-Security-Policy')
     expect(wrapper.get('article iframe').classes()).toContain('pointer-events-none')
     wrapper.unmount()
   })
@@ -52,7 +53,7 @@ describe('Pelican record dashboard', () => {
     expect(api.listPelicanHistory).toHaveBeenCalledWith(2)
     const failed = wrapper.findAll('article').find(c => c.text().includes('stream interrupted'))!
     await failed.get('button').trigger('click'); await flushPromises()
-    expect(wrapper.get('[data-testid="record-detail"] iframe').attributes('srcdoc')).toContain('RECORD-6')
+    expect(wrapper.get('[data-testid="record-detail"]').getComponent(PelicanPreviewFrame).props('html')).toContain('RECORD-6')
     expect(wrapper.get('[data-testid="record-detail"]').text()).toContain('sourceScheduled')
     wrapper.unmount()
   })

@@ -24,7 +24,7 @@
               <p>{{ t('admin.accounts.pelicanTest.generatedAt') }}：{{ formatDate(card.record.startedAt) }}</p>
             </div>
             <div class="mt-3 aspect-[16/10] overflow-hidden rounded-xl bg-gray-50 dark:bg-dark-900/70">
-              <iframe v-if="card.record.html" :srcdoc="card.record.html" class="pointer-events-none h-full w-full border-0" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="card.account.name" />
+              <PelicanPreviewFrame v-if="card.record.html" :html="card.record.html" class="pointer-events-none h-full w-full border-0" tabindex="-1" :title="card.account.name" />
               <p v-else-if="!card.loaded && !card.loadError" class="p-4 text-sm text-gray-500">{{ t('common.loading') }}...</p>
               <pre v-else-if="card.record.output && !card.record.html" class="max-h-full overflow-hidden whitespace-pre-wrap break-words p-4 font-mono text-base leading-relaxed text-gray-900 dark:text-gray-100">{{ card.record.output }}</pre>
               <p v-else class="p-4 text-sm text-red-500">{{ card.loadError || card.record.error || t('admin.accounts.pelicanTest.invalidHtml') }}</p>
@@ -48,7 +48,7 @@
         <div><p class="font-medium text-gray-800 dark:text-gray-200">{{ selected.record.modelId || '—' }} / {{ selected.record.reasoningEffort || '—' }}</p><p class="mt-1">{{ sourceLabel(selected.record.source) }} · {{ formatDate(selected.record.startedAt) }}</p></div>
         <span class="tabular-nums">{{ t('admin.accounts.pelicanTest.duration') }} {{ duration(selected.record.durationMs) }}</span>
       </div>
-      <iframe v-if="selected.record.html" :srcdoc="selected.record.html" class="h-[65vh] w-full rounded-xl border border-gray-200 bg-white dark:border-dark-700" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="selected.account.name" />
+      <PelicanPreviewFrame v-if="selected.record.html" :html="selected.record.html" class="h-[65vh] w-full rounded-xl border border-gray-200 bg-white dark:border-dark-700" :title="selected.account.name" />
       <p v-else-if="!selected.loaded && !selected.loadError" role="status" class="py-16 text-center text-sm text-gray-500 dark:text-dark-400">{{ t('common.loading') }}...</p>
       <pre v-else class="max-h-[65vh] min-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-gray-50 p-5 font-mono text-lg leading-relaxed text-gray-900 dark:bg-dark-900/50 dark:text-gray-100">{{ selected.loadError || selected.record.error || selected.record.output }}</pre>
     </div>
@@ -56,6 +56,7 @@
   </BaseDialog>
 </template>
 <script setup lang="ts">
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'

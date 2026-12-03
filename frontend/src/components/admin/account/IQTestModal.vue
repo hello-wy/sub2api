@@ -95,7 +95,7 @@
                 <div>{{ t(run.source === 'scheduled' ? 'admin.accounts.pelicanTest.sourceScheduled' : 'admin.accounts.pelicanTest.sourceManual') }} · {{ t('admin.accounts.pelicanTest.generatedAt') }} {{ run.startedAt ? formatDate(run.startedAt) : '—' }}</div>
                 <div class="tabular-nums">{{ t('admin.accounts.pelicanTest.duration') }} {{ run.durationMs == null ? '—' : (run.durationMs / 1000).toFixed(1) + ' s' }}</div>
               </div>
-              <div v-if="run.html" class="aspect-[16/10] bg-white"><iframe :srcdoc="run.html" class="h-full w-full border-0" sandbox="allow-scripts" referrerpolicy="no-referrer" :title="t('admin.accounts.pelicanTest.output') + ' ' + (index + 1)" /></div>
+              <div v-if="run.html" class="aspect-[16/10] bg-white"><PelicanPreviewFrame :html="run.html" class="h-full w-full border-0" :title="t('admin.accounts.pelicanTest.output') + ' ' + (index + 1)" /></div>
               <pre v-else class="max-h-72 min-h-28 overflow-auto whitespace-pre-wrap break-words p-5 leading-relaxed text-gray-900 dark:text-gray-100" :class="run.questionKind === 'candy' ? 'font-mono text-xl' : 'font-mono text-sm'">{{ run.output || (run.status === 'running' ? t('admin.accounts.pelicanTest.waiting') : '') }}</pre>
               <p v-if="run.error" role="alert" class="border-t border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-500/10 dark:text-red-300">{{ run.error }}</p>
               <details v-if="run.html" class="border-t border-gray-100 dark:border-dark-700">
@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { questionPrompt, questionContract, type IntelligenceQuestion } from '@/utils/intelligenceTest'
 import { useI18n } from 'vue-i18n'

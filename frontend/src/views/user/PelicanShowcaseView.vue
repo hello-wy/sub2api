@@ -157,12 +157,10 @@
           <span class="tabular-nums">{{ pelicanDurationLabel(t, preview.item.latency_ms) }}</span>
         </div>
         <div class="h-[65vh] min-h-[320px] overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-dark-700">
-          <iframe
+          <PelicanPreviewFrame
             v-if="previewBody?.status === 'ready'"
-            :srcdoc="previewBody.html"
+            :html="previewBody.html"
             class="h-full w-full border-0"
-            sandbox="allow-scripts"
-            referrerpolicy="no-referrer"
             :title="previewTitle"
           />
           <div v-else class="flex h-full items-center justify-center p-6 text-sm text-gray-500">
@@ -204,6 +202,7 @@
 </template>
 
 <script setup lang="ts">
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'

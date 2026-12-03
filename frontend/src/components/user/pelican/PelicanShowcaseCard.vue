@@ -5,14 +5,12 @@
     data-testid="pelican-showcase-card"
   >
     <div ref="thumbnailRef" class="relative aspect-[4/3] overflow-hidden border-b border-gray-100 bg-gray-50 dark:border-dark-700/70 dark:bg-dark-900/40">
-      <iframe
+      <PelicanPreviewFrame
         v-if="body?.status === 'ready'"
-        :srcdoc="body.html"
+        :html="body.html"
         class="pointer-events-none absolute left-0 top-0 origin-top-left border-0"
         :style="thumbnailStyle"
         tabindex="-1"
-        sandbox="allow-scripts"
-        referrerpolicy="no-referrer"
         :title="label"
       />
       <div v-else class="absolute inset-0 flex items-center justify-center p-2 text-center text-[11px] leading-relaxed text-gray-400 dark:text-gray-500">
@@ -52,6 +50,7 @@
 </template>
 
 <script setup lang="ts">
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'

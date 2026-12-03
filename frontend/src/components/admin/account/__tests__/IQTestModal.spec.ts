@@ -1,3 +1,4 @@
+import PelicanPreviewFrame from '@/components/common/PelicanPreviewFrame.vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import IQTestModal from '../IQTestModal.vue'
@@ -96,8 +97,8 @@ describe('IQTestModal', () => {
 
     const frames = wrapper.findAll('iframe')
     expect(frames).toHaveLength(2)
-    expect(frames[0].attributes('srcdoc')).toContain('Content-Security-Policy')
-    expect(frames[0].attributes('srcdoc')).toContain('<svg></svg>')
+    expect(wrapper.getComponent(PelicanPreviewFrame).props('html')).toContain('Content-Security-Policy')
+    expect(wrapper.getComponent(PelicanPreviewFrame).props('html')).toContain('<svg></svg>')
     expect(wrapper.text()).toContain('admin.accounts.pelicanTest.success')
     expect(localStorage.getItem('sub2api-pelican-test:42')).toContain('gpt-6-astra')
   })

@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pelican preview</title>
+<script>
+  if (window.parent !== window) {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = ({ data }) => {
+      channel.port1.close()
+      if (typeof data !== 'string') return
+      document.open()
+      document.write(data)
+      document.close()
+    }
+    // Only our own site's parent can receive the port, even though the sandbox has an opaque origin.
+    window.parent.postMessage('pelican-preview-ready', location.origin, [channel.port2])
+  }
+</script>
