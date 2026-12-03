@@ -723,7 +723,9 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 		return nil, err
 	}
 	upstreamModel := account.GetMappedModel(requestModel)
-	if err := validateCompatibleImagesModel(upstreamModel); err != nil {
+	// An exact account mapping can name a provider's private image model.
+	if err := validateCompatibleImagesModel(upstreamModel); err != nil &&
+		(strings.TrimSpace(upstreamModel) == "" || account.GetModelMapping()[requestModel] != upstreamModel) {
 		return nil, err
 	}
 	SetOpsUpstreamModel(c, upstreamModel)
