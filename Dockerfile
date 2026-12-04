@@ -41,7 +41,9 @@ RUN --mount=type=cache,id=sub2api-pnpm-store,target=/root/.local/share/pnpm/stor
 # Copy only that subtree to keep the build dependency minimal.
 COPY frontend/ ./
 COPY docs/legal/ /app/docs/legal/
-RUN pnpm run build
+# The combined Vue type graph exceeds the Node default heap on the deploy host.
+ARG FRONTEND_NODE_HEAP_MB=4096
+RUN NODE_OPTIONS="--max-old-space-size=${FRONTEND_NODE_HEAP_MB}" pnpm run build
 
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
