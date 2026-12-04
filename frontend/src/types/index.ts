@@ -1450,6 +1450,7 @@ export interface WindowStats {
   cost: number // Account cost (account multiplier)
   standard_cost?: number
   user_cost?: number
+  cache_hit_rate?: number
 }
 
 export interface UsageProgress {

@@ -4,6 +4,7 @@
     <div v-if="props.loading && !props.stats" class="space-y-0.5">
       <div class="h-3 w-12 animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
       <div class="h-3 w-16 animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
+      <div class="h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
       <div class="h-3 w-10 animate-pulse rounded bg-gray-200 dark:bg-gray-700"></div>
     </div>
 
@@ -30,6 +31,14 @@
         >
         <span class="font-medium text-gray-700 dark:text-gray-300">{{
           formatTokens(props.stats.tokens)
+        }}</span>
+      </div>
+      <div class="flex items-center gap-1 whitespace-nowrap">
+        <span class="text-gray-500 dark:text-gray-400">{{ t('usage.cacheHitRate') }}:</span>
+        <span class="font-medium text-gray-700 dark:text-gray-300">{{
+          props.stats.cache_hit_rate == null
+            ? '—'
+            : n(props.stats.cache_hit_rate, { style: 'percent', maximumFractionDigits: 1 })
         }}</span>
       </div>
       <!-- Cost (Account) -->
@@ -71,7 +80,7 @@ const props = withDefaults(
   }
 )
 
-const { t } = useI18n()
+const { t, n } = useI18n()
 
 // Format large token numbers (e.g., 1234567 -> 1.23M)
 const formatTokens = (tokens: number): string => {
