@@ -140,7 +140,7 @@ func TestUpdateUpstreamBillingProbeSnapshotSyncsChangedDeclaredRateMultiplier(t 
 
 	mock.ExpectBegin()
 	mock.ExpectExec(`(?s)`+regexp.QuoteMeta("UPDATE accounts")+`.*`+regexp.QuoteMeta("rate_multiplier = CASE")+`.*`+regexp.QuoteMeta("THEN $10::numeric")+`.*`+regexp.QuoteMeta("WHERE id = $2")+`.*`+regexp.QuoteMeta("AND credentials = $5::jsonb")+`.*`+regexp.QuoteMeta("COALESCE(extra -> 'upstream_billing_probe', 'null'::jsonb) = $7::jsonb")).
-		WithArgs(sqlmock.AnyArg(), int64(17), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil, sqlmock.AnyArg(), "null", "null", 0.06).
+		WithArgs(sqlmock.AnyArg(), int64(17), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil, sqlmock.AnyArg(), "null", "null", 0.06, "", "").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
 		WithArgs(service.SchedulerOutboxEventAccountChanged, int64(17), nil, nil, sqlmock.AnyArg()).
@@ -165,7 +165,7 @@ func TestUpdateUpstreamBillingProbeSnapshotSyncsChangedDeclaredRateMultiplier(t 
 	err = repo.UpdateUpstreamBillingProbeSnapshot(context.Background(), account, &service.UpstreamBillingProbeSnapshot{
 		Status: service.UpstreamBillingProbeStatusOK,
 		Data:   map[string]any{"effective_rate_multiplier": 0.06},
-	}, &declaredRate)
+	}, &declaredRate, service.BillingGroupInfo{})
 
 	require.NoError(t, err)
 	require.NoError(t, mock.ExpectationsWereMet())
